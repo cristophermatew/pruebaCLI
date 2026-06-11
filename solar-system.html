@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistema Solar Dinámico</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #000;
+      overflow: hidden;
+      font-family: 'Segoe UI', sans-serif;
+      color: #fff;
+    }
+    canvas { display: block; }
+    #ui {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 10;
+    }
+    #ui h1 {
+      font-size: 18px;
+      font-weight: 300;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: #aad4f5;
+    }
+    #ui p {
+      font-size: 11px;
+      color: #556;
+      letter-spacing: 1px;
+    }
+    #controls {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 40px;
+      padding: 8px 20px;
+      backdrop-filter: blur(6px);
+    }
+    #controls label {
+      font-size: 12px;
+      color: #889;
+    }
+    #speedSlider {
+      -webkit-appearance: none;
+      width: 120px;
+      height: 3px;
+      border-radius: 2px;
+      background: #334;
+      outline: none;
+      cursor: pointer;
+    }
+    #speedSlider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #aad4f5;
+      cursor: pointer;
+    }
+    #pauseBtn {
+      background: rgba(170,212,245,0.15);
+      border: 1px solid rgba(170,212,245,0.3);
+      color: #aad4f5;
+      border-radius: 20px;
+      padding: 4px 14px;
+      font-size: 12px;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: background 0.2s;
+    }
+    #pauseBtn:hover { background: rgba(170,212,245,0.3); }
+    #tooltip {
+      position: fixed;
+      pointer-events: none;
+      background: rgba(0,0,0,0.8);
+      border: 1px solid rgba(170,212,245,0.3);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: #cde;
+      display: none;
+      max-width: 180px;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h1>Sistema Solar</h1>
+    <p>Hover sobre un planeta para más info</p>
+  </div>
+  <div id="controls">
+    <label>Velocidad</label>
+    <input type="range" id="speedSlider" min="0.1" max="5" step="0.1" value="1" />
+    <button id="pauseBtn">⏸ Pausa</button>
+  </div>
+  <div id="tooltip"></div>
+  <canvas id="canvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const tooltip = document.getElementById('tooltip');
+    const speedSlider = document.getElementById('speedSlider');
+    const pauseBtn = document.getElementById('pauseBtn');
+
+    let W, H, cx, cy, scale;
+    let paused = false;
+    let speedFactor = 1;
+    let mouse = { x: -9999, y: -9999 };
+    let hoveredPlanet = null;
+
+    const PLANETS = [
+      {
+        name: 'Mercurio', color: '#b5b5b5', radius: 3.8, orbitAU: 0.39,
+        period: 0.24, angle: 0, moons: 0,
+        info: 'Planeta más pequeño y cercano al Sol.\nÓrbita: 88 días terrestres.'
+      },
+      {
+        name: 'Venus', color: '#e8cda0', radius: 6, orbitAU: 0.72,
+        period: 0.62, angle: 1.1, moons: 0,
+        info: 'El planeta más caliente (~465°C).\nÓrbita: 225 días terrestres.'
+      },
+      {
+        name: 'Tierra', color: '#4b9cd3', radius: 6.4, orbitAU: 1.0,
+        period: 1.0, angle: 2.5, moons: 1,
+        moonColor: '#ccc', moonOrbit: 14, moonRadius: 2, moonAngle: 0, moonPeriod: 0.075,
+        info: 'Nuestro hogar. El único planeta\ncon vida conocida.\nÓrbita: 365 días.'
+      },
+      {
+        name: 'Marte', color: '#c1440e', radius: 4.9, orbitAU: 1.52,
+        period: 1.88, angle: 4.0, moons: 2,
+        info: 'El planeta rojo. Tiene el volcán\nmás grande del sistema solar.\nÓrbita: 687 días terrestres.'
+      },
+      {
+        name: 'Júpiter', color: '#c88b3a', radius: 16, orbitAU: 5.2,
+        period: 11.86, angle: 0.7, moons: 95,
+        moonColor: '#ddc', moonOrbit: 28, moonRadius: 2.5, moonAngle: 1.2, moonPeriod: 0.035,
+        info: 'El planeta más grande.\nMasa 2x mayor que todos\nlos demás planetas juntos.'
+      },
+      {
+        name: 'Saturno', color: '#e4d191', radius: 13, orbitAU: 9.58,
+        period: 29.46, angle: 2.0, moons: 146, hasRings: true,
+        info: 'Famoso por sus anillos de hielo\ny roca. Densidad menor que el agua.'
+      },
+      {
+        name: 'Urano', color: '#7de8e8', radius: 9, orbitAU: 19.2,
+        period: 84.0, angle: 3.5, moons: 27,
+        info: 'Rota de lado (98° de inclinación).\nEl más frío del sistema solar (-224°C).'
+      },
+      {
+        name: 'Neptuno', color: '#4b70dd', radius: 8, orbitAU: 30.05,
+        period: 164.8, angle: 5.2, moons: 16,
+        info: 'El planeta más lejano.\nVientos de hasta 2.100 km/h.'
+      }
+    ];
+
+    // Stars background
+    const STARS = Array.from({ length: 500 }, () => ({
+      x: Math.random(), y: Math.random(),
+      r: Math.random() * 1.2 + 0.2,
+      alpha: Math.random() * 0.7 + 0.3,
+      twinkleSpeed: Math.random() * 0.02 + 0.005,
+      twinkleOffset: Math.random() * Math.PI * 2
+    }));
+
+    function resize() {
+      W = canvas.width = window.innerWidth;
+      H = canvas.height = window.innerHeight;
+      cx = W / 2;
+      cy = H / 2;
+      // Scale so Neptune fits with 10% margin
+      scale = Math.min(W, H) * 0.44 / (PLANETS[7].orbitAU);
+    }
+
+    function orbitRadius(au) { return au * scale; }
+
+    function drawStars(t) {
+      STARS.forEach(s => {
+        const alpha = s.alpha * (0.7 + 0.3 * Math.sin(t * s.twinkleSpeed + s.twinkleOffset));
+        ctx.beginPath();
+        ctx.arc(s.x * W, s.y * H, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+        ctx.fill();
+      });
+    }
+
+    function drawSun() {
+      // Outer glow
+      const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, 90);
+      glow.addColorStop(0, 'rgba(255,220,80,0.35)');
+      glow.addColorStop(0.4, 'rgba(255,140,0,0.12)');
+      glow.addColorStop(1, 'rgba(255,60,0,0)');
+      ctx.beginPath();
+      ctx.arc(cx, cy, 90, 0, Math.PI * 2);
+      ctx.fillStyle = glow;
+      ctx.fill();
+
+      // Sun body
+      const sunGrad = ctx.createRadialGradient(cx - 6, cy - 6, 2, cx, cy, 22);
+      sunGrad.addColorStop(0, '#fff7a0');
+      sunGrad.addColorStop(0.4, '#ffd040');
+      sunGrad.addColorStop(1, '#ff6000');
+      ctx.beginPath();
+      ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+      ctx.fillStyle = sunGrad;
+      ctx.fill();
+    }
+
+    function drawOrbit(r) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+    }
+
+    function drawRings(px, py, r) {
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.scale(1, 0.35);
+      // Outer ring
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(200,180,100,0.5)';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      // Inner ring
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.65, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(200,180,100,0.3)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawPlanet(p, t, highlight) {
+      const or = orbitRadius(p.orbitAU);
+      drawOrbit(or);
+
+      const px = cx + Math.cos(p.angle) * or;
+      const py = cy + Math.sin(p.angle) * or;
+
+      // Rings before planet
+      if (p.hasRings) drawRings(px, py, p.radius);
+
+      // Glow on hover
+      if (highlight) {
+        ctx.beginPath();
+        ctx.arc(px, py, p.radius + 6, 0, Math.PI * 2);
+        ctx.fillStyle = `${p.color}44`;
+        ctx.fill();
+      }
+
+      // Planet body
+      const grad = ctx.createRadialGradient(px - p.radius * 0.3, py - p.radius * 0.3, 1, px, py, p.radius);
+      grad.addColorStop(0, lighten(p.color, 40));
+      grad.addColorStop(1, darken(p.color, 30));
+      ctx.beginPath();
+      ctx.arc(px, py, p.radius, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Label
+      ctx.fillStyle = highlight ? '#fff' : 'rgba(180,200,220,0.7)';
+      ctx.font = highlight ? 'bold 11px Segoe UI' : '10px Segoe UI';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.name, px, py + p.radius + 13);
+
+      // Moon (if defined on planet)
+      if (p.moonOrbit) {
+        const mx = px + Math.cos(p.moonAngle) * p.moonOrbit;
+        const my = py + Math.sin(p.moonAngle) * p.moonOrbit;
+        ctx.beginPath();
+        ctx.arc(mx, my, p.moonRadius, 0, Math.PI * 2);
+        ctx.fillStyle = p.moonColor;
+        ctx.fill();
+      }
+
+      return { px, py };
+    }
+
+    function lighten(hex, amount) {
+      return adjustColor(hex, amount);
+    }
+    function darken(hex, amount) {
+      return adjustColor(hex, -amount);
+    }
+    function adjustColor(hex, amount) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = Math.min(255, Math.max(0, (n >> 16) + amount));
+      const g = Math.min(255, Math.max(0, ((n >> 8) & 0xff) + amount));
+      const b = Math.min(255, Math.max(0, (n & 0xff) + amount));
+      return `rgb(${r},${g},${b})`;
+    }
+
+    function hitTest(px, py, r) {
+      const dx = mouse.x - px;
+      const dy = mouse.y - py;
+      return Math.sqrt(dx * dx + dy * dy) < r + 8;
+    }
+
+    let lastTime = null;
+
+    function frame(ts) {
+      if (!lastTime) lastTime = ts;
+      const dt = (ts - lastTime) / 1000; // seconds
+      lastTime = ts;
+
+      ctx.clearRect(0, 0, W, H);
+
+      drawStars(ts * 0.001);
+      drawSun();
+
+      hoveredPlanet = null;
+
+      PLANETS.forEach(p => {
+        if (!paused) {
+          // Angular velocity: 2π / (period_years * 365.25 * speedFactor⁻¹) per second
+          // We treat 1 real second = speedFactor "sim days"
+          const angularSpeed = (2 * Math.PI / (p.period * 365.25)) * speedFactor * 30;
+          p.angle += angularSpeed * dt;
+          if (p.moonAngle !== undefined) p.moonAngle += (p.moonPeriod || 0.05) * speedFactor * dt * 30;
+        }
+
+        const or = orbitRadius(p.orbitAU);
+        const px = cx + Math.cos(p.angle) * or;
+        const py = cy + Math.sin(p.angle) * or;
+        const isHovered = hitTest(px, py, p.radius);
+        if (isHovered) hoveredPlanet = p;
+
+        drawPlanet(p, ts, isHovered);
+      });
+
+      // Tooltip
+      if (hoveredPlanet) {
+        tooltip.style.display = 'block';
+        tooltip.style.left = (mouse.x + 16) + 'px';
+        tooltip.style.top = (mouse.y - 10) + 'px';
+        tooltip.innerHTML = `<strong>${hoveredPlanet.name}</strong><br>${hoveredPlanet.info.replace(/\n/g, '<br>')}`;
+      } else {
+        tooltip.style.display = 'none';
+      }
+
+      requestAnimationFrame(frame);
+    }
+
+    // Events
+    window.addEventListener('resize', resize);
+    canvas.addEventListener('mousemove', e => {
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+    });
+
+    speedSlider.addEventListener('input', () => {
+      speedFactor = parseFloat(speedSlider.value);
+    });
+
+    pauseBtn.addEventListener('click', () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? '▶ Reanudar' : '⏸ Pausa';
+    });
+
+    resize();
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
